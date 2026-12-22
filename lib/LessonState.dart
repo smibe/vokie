@@ -28,7 +28,15 @@ class LessonState {
   int get done => lesson.where((x) => x.correct - x.wrong >= correctCountForDone).length;
   int get currentDone => lesson.where((x) => x.showTarget).length;
   int get totalCorrectCount => lesson.fold(0, (sum, vokabel) => sum + (vokabel.correct - vokabel.wrong));
-  int get progress => (totalCorrectCount * 100.0 / (lesson.length * correctCountForDone)).toInt();
+  int get progress {
+    final denominator = lesson.length * correctCountForDone;
+    if (denominator <= 0) return 0;
+
+    return (totalCorrectCount * 100.0 / denominator)
+        .toInt()
+        .clamp(0, 100)
+        .toInt();
+  }
 
   toJson() {
     return {
