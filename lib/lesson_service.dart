@@ -118,8 +118,8 @@ class LessonService {
     var name = lesson.data.name == "" ? "current_lesson" : lesson.data.name;
     name = name.replaceAll(" ", "_") + ".json";
     var dir = await _localPath + unit;
-    if (!await Directory(dir).exists()) Directory(dir).create();
-    return await _localPath + unit + "/" + name;
+    await Directory(dir).create(recursive: true);
+    return p.join(await _localPath, unit, name);
   }
 
   Future storeLesson(Lesson lesson) async {
@@ -189,10 +189,10 @@ class LessonService {
       csvContent = await file.readAsString();
     } else {
       csvContent = await api.getTsvContentById(unitId);
-      file.writeAsString(csvContent);
+      await file.writeAsString(csvContent);
       var unit = await getUnit(unitId);
       if (unit["mp3"] != null) {
-        downloadAndUnzip(unit["mp3"], (await _localPath) + unitId);
+        await downloadAndUnzip(unit["mp3"], p.join(await _localPath, unitId));
       }
     }
     return csvContent;
@@ -208,37 +208,44 @@ class LessonService {
   }
 
   static Future<void> downloadFileFromGoogleDrive(String id, String destination) async {
-    var url = Uri.parse('https://docs.google.com/uc?export=download&id=$id');
+    final url = Uri.parse('https://docs.google.com/uc?export=download&id=$id');
+    final httpClient = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 30);
+    final ioClient = IOClient(httpClient);
 
-    var httpClient = HttpClient();
-    httpClient.connectionTimeout = const Duration(seconds: 30); // Increase timeout duration
-    var ioClient = IOClient(httpClient);
+    try {
+      var response = await ioClient.get(url);
 
-    var response = await ioClient.get(url);
+      final token = getConfirmToken(response);
+      final uuid = getUuid(response);
+      if (token != null || uuid != null) {
+        final params = <String, String>{
+          'id': id,
+          'confirm': 't',
+          'export': 'download',
+          'authuser': '0',
+        };
+        if (token != null) params['at'] = token;
+        if (uuid != null) params['uuid'] = uuid;
 
-    var token = getConfirmToken(response);
-    var uuid = getUuid(response);
-    if (token != null || uuid != null) {
-      var params = {
-        'id': id,
-        'confirm': 't',
-        'export': 'download',
-        'authuser': '0',
-      };
-      if (token != null) params['at'] = token;
-      if (uuid != null) params['uuid'] = uuid;
+        final downloadUrl = Uri.parse('https://drive.usercontent.google.com/download')
+            .replace(queryParameters: params);
+        response = await ioClient.get(downloadUrl);
+      }
 
-      var url = Uri.parse('https://drive.usercontent.google.com/download');
-      url = url.replace(queryParameters: params);
-      response = await ioClient.get(url);
-    }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw http.ClientException(
+          'Google Drive download failed with HTTP ${response.statusCode}',
+          response.request?.url,
+        );
+      }
 
-    var dirPath = p.dirname(destination);
-    if (!await Directory(dirPath).exists()) {
+      final dirPath = p.dirname(destination);
       await Directory(dirPath).create(recursive: true);
+      await File(destination).writeAsBytes(response.bodyBytes);
+    } finally {
+      ioClient.close();
     }
-    var file = File(destination);
-    await file.writeAsBytes(response.bodyBytes);
   }
 
   static String? getConfirmToken(http.Response response) {
